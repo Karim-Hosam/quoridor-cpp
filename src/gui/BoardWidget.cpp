@@ -1,5 +1,6 @@
 // MEMBER 2
 #include "BoardWidget.h"
+#include "rules/Rules.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
@@ -7,6 +8,7 @@
 
 namespace {
 constexpr int boardSize = 9;
+const QColor players[] = {QColor(0, 103, 98), QColor(171, 52, 40)};
 
 struct BoardGeometry {
     // Nine pitches plus one pitch shared between the two margins.
@@ -124,8 +126,50 @@ void drawWalls(QPainter& painter, const BoardGeometry& grid, const GameState& st
     }
 }
 
+void drawDestinations(QPainter& painter, const BoardGeometry& grid,
+                      const std::vector<Move>& moves, int player) {
+    const qreal radius = grid.side * 0.16;
+    painter.setPen(QPen(players[player], grid.side * 0.055));
+    painter.setBrush(Qt::NoBrush);
+    for (const Move& move : moves)
+        painter.drawEllipse(grid.cell(move.row, move.col).center(), radius, radius);
+}
+
+void drawPreview(QPainter& painter, const BoardGeometry& grid, const Move& move, bool legal) {
+    const QColor badge = legal ? QColor(0, 105, 84) : QColor(169, 37, 45);
+    QPointF center = grid.cell(move.row, move.col).center();
+    if (move.type != MoveType::Pawn) {
+        const QRectF wall = grid.wall(move.row, move.col, move.type);
+        center = wall.center();
+        // The two round caps add the remaining gap width to the two-tile span.
+        const QPointF offset = move.type == MoveType::HWall
+            ? QPointF(grid.side, 0) : QPointF(0, grid.side);
+        const QLineF span(center - offset, center + offset);
+        painter.setPen(QPen(QColor(19, 39, 54), grid.gap, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(span);
+        painter.setPen(QPen(legal ? QColor(89, 246, 196) : QColor(255, 135, 124),
+                            grid.gap * 0.65, legal ? Qt::SolidLine : Qt::DashLine, Qt::RoundCap));
+        painter.drawLine(span);
+    }
+
+    // The symbol stays readable even when the two preview colors look alike.
+    const qreal radius = grid.side * 0.25;
+    painter.setBrush(badge);
+    painter.setPen(QPen(Qt::white, radius * 0.14));
+    painter.drawEllipse(center, radius, radius);
+    painter.setPen(QPen(Qt::white, radius * 0.2, Qt::SolidLine, Qt::RoundCap));
+    if (legal) {
+        const QPointF corner = center + QPointF(-0.14, 0.37) * radius;
+        painter.drawLine(center + QPointF(-0.47, 0.02) * radius, corner);
+        painter.drawLine(corner, center + QPointF(0.48, -0.35) * radius);
+    } else {
+        const qreal arm = radius * 0.37;
+        painter.drawLine(center - QPointF(arm, arm), center + QPointF(arm, arm));
+        painter.drawLine(center - QPointF(arm, -arm), center + QPointF(arm, -arm));
+    }
+}
+
 void drawPawns(QPainter& painter, const BoardGeometry& grid, const GameState& state) {
-    const QColor players[] = {QColor(0, 103, 98), QColor(171, 52, 40)};
     QFont font = painter.font();
     font.setBold(true);
     font.setPixelSize(qRound(grid.side * 0.4));
@@ -145,6 +189,26 @@ void drawPawns(QPainter& painter, const BoardGeometry& grid, const GameState& st
 }
 } // namespace
 
+BoardWidget::BoardWidget(GameController* c, QWidget* parent) : QWidget(parent), controller(c) {
+    setMinimumSize(600, 600);
+    setMouseTracking(true);
+    connect(controller, &GameController::changed, this, &BoardWidget::refreshMoves);
+    refreshMoves();
+}
+
+bool BoardWidget::canInteract() const {
+    return !controller->aiThinking() && controller->state().winner() < 0;
+}
+
+void BoardWidget::refreshMoves() {
+    preview.reset();
+    wallMoves.reset();
+    pawnMoves.clear();
+    if (canInteract())
+        pawnMoves = Rules::pawnMoves(controller->state());
+    update();
+}
+
 void BoardWidget::paintEvent(QPaintEvent*) {
     const BoardGeometry grid(width(), height());
     const GameState& state = controller->state();
@@ -153,20 +217,57 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     painter.fillRect(rect(), QColor(13, 28, 40));
     drawGrid(painter, grid);
     drawWalls(painter, grid, state);
-    // TODO M2: valid-move highlights (Rules::pawnMoves) and wall preview.
+    drawDestinations(painter, grid, pawnMoves, state.turn);
+    if (preview) {
+        const bool legal = preview->type == MoveType::Pawn ||
+            (wallMoves && std::find(wallMoves->begin(), wallMoves->end(), *preview) != wallMoves->end());
+        drawPreview(painter, grid, *preview, legal);
+    }
     drawPawns(painter, grid, state);
 }
+
 void BoardWidget::mousePressEvent(QMouseEvent* e) {
     // QWidget can forward a double-click to this handler as a second press.
-    if (e->type() != QEvent::MouseButtonPress || e->button() != Qt::LeftButton)
+    if (e->type() != QEvent::MouseButtonPress || e->button() != Qt::LeftButton || !canInteract())
         return;
 
     const BoardGeometry grid(width(), height());
-    if (const auto move = grid.moveAt(e->position()))
-        controller->humanMove(*move);
-    // TODO M2: report rejected attempts alongside the move and wall feedback.
+    const auto move = grid.moveAt(e->position());
+    if (move && !controller->humanMove(*move))
+        emit moveRejected(move->type);
 }
+
 void BoardWidget::mouseMoveEvent(QMouseEvent* e) {
-    // TODO M2: set preview and call update().
-    (void)e;
+    if (!canInteract())
+        return;
+
+    auto target = BoardGeometry(width(), height()).moveAt(e->position());
+    if (target && target->type == MoveType::Pawn) {
+        if (std::find(pawnMoves.begin(), pawnMoves.end(), *target) == pawnMoves.end())
+            target.reset();
+    } else if (target && !wallMoves) {
+        // Wall enumeration may require path checks. Only request it once per position on demand.
+        wallMoves = Rules::wallMoves(controller->state());
+    }
+    if (preview == target)
+        return;
+    preview = target;
+    update();
+}
+
+void BoardWidget::clearPreview() {
+    if (preview) {
+        preview.reset();
+        update();
+    }
+}
+
+void BoardWidget::leaveEvent(QEvent* event) {
+    clearPreview();
+    QWidget::leaveEvent(event);
+}
+
+void BoardWidget::resizeEvent(QResizeEvent* event) {
+    clearPreview();
+    QWidget::resizeEvent(event);
 }
