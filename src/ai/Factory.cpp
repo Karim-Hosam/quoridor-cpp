@@ -1,5 +1,6 @@
 // SHARED
-#include "Players.h"
+#include "AI.h"
+
 std::unique_ptr<Player> makePlayer(Level l) {
     switch (l) {
         case Level::Random: return std::make_unique<RandomPlayer>();

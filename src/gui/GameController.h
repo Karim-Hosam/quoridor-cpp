@@ -1,6 +1,6 @@
 #pragma once
 // SHARED. Turn flow and background AI.
-#include "ai/Player.h"
+#include "ai/AI.h"
 #include <QObject>
 #include <QThread>
 #include <optional>
