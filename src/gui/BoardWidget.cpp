@@ -3,6 +3,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
+#include <optional>
 
 namespace {
 constexpr int boardSize = 9;
@@ -28,6 +29,35 @@ struct BoardGeometry {
         return {anchor.right(), anchor.top(), gap, length};
     }
 
+    constexpr std::optional<Move> moveAt(QPointF pos) const {
+        const QRectF last = cell(boardSize - 1, boardSize - 1);
+        if (pos.x() < left || pos.y() < top || pos.x() >= last.right() || pos.y() >= last.bottom())
+            return std::nullopt;
+
+        // Use the painted cell boundaries even when the pitch is fractional.
+        int col = 0, row = 0;
+        while (col + 1 < boardSize && pos.x() >= cell(0, col + 1).left())
+            ++col;
+        while (row + 1 < boardSize && pos.y() >= cell(row + 1, 0).top())
+            ++row;
+
+        const QRectF tile = cell(row, col);
+        const bool vertical = pos.x() >= tile.right();
+        const bool horizontal = pos.y() >= tile.bottom();
+        if (vertical && horizontal)
+            return std::nullopt;  // A crossing alone does not specify an orientation.
+        if (!vertical && !horizontal)
+            return Move{MoveType::Pawn, row, col};
+
+        // Snap along the gap to the nearest intersection, including the outer half-tiles.
+        if (horizontal) {
+            const int anchor = pos.x() < tile.center().x() ? col - 1 : col;
+            return Move{MoveType::HWall, row, std::clamp(anchor, 0, boardSize - 2)};
+        }
+        const int anchor = pos.y() < tile.center().y() ? row - 1 : row;
+        return Move{MoveType::VWall, std::clamp(anchor, 0, boardSize - 2), col};
+    }
+
     qreal pitch, gap, side, left, top;
 };
 
@@ -35,6 +65,15 @@ struct BoardGeometry {
 static_assert(BoardGeometry(800, 600).cell(4, 4).center() == QPointF(400, 300));
 static_assert(BoardGeometry(600, 600).wall(7, 7, MoveType::HWall) == QRectF(455, 505, 110, 10));
 static_assert(BoardGeometry(600, 600).wall(7, 7, MoveType::VWall) == QRectF(505, 455, 10, 110));
+
+constexpr BoardGeometry testGrid(600, 600);
+static_assert(!testGrid.moveAt({34, 60}) && !testGrid.moveAt({565, 60}));
+static_assert(!testGrid.moveAt({90, 90}));
+static_assert(testGrid.moveAt({300, 480})->type == MoveType::Pawn);
+static_assert(testGrid.moveAt({560, 90})->type == MoveType::HWall);
+static_assert(testGrid.moveAt({560, 90})->col == 7);
+static_assert(testGrid.moveAt({90, 560})->type == MoveType::VWall);
+static_assert(testGrid.moveAt({90, 560})->row == 7);
 
 void drawGrid(QPainter& painter, const BoardGeometry& grid) {
     const QColor frame(39, 64, 80);
@@ -118,8 +157,14 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     drawPawns(painter, grid, state);
 }
 void BoardWidget::mousePressEvent(QMouseEvent* e) {
-    // TODO M2: turn the click into a Move, call controller->humanMove, show a message if false.
-    (void)e; (void)controller;
+    // QWidget can forward a double-click to this handler as a second press.
+    if (e->type() != QEvent::MouseButtonPress || e->button() != Qt::LeftButton)
+        return;
+
+    const BoardGeometry grid(width(), height());
+    if (const auto move = grid.moveAt(e->position()))
+        controller->humanMove(*move);
+    // TODO M2: report rejected attempts alongside the move and wall feedback.
 }
 void BoardWidget::mouseMoveEvent(QMouseEvent* e) {
     // TODO M2: set preview and call update().
