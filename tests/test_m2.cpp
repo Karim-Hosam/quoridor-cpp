@@ -9,6 +9,7 @@
 #include "gui/MainWindow.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QImage>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -48,6 +49,29 @@ bool checkBoardInputs() {
 }
 
 #ifdef QT_WIDGETS_LIB
+bool checkTileColors(BoardWidget& board) {
+    const QImage image = board.grab().toImage();
+    CHECK(!image.isNull());
+    // Sample the upper-left interior, clear of pawns, rings and rounded edges.
+    const double pitch = (std::min)(image.width(), image.height()) / 10.0;
+    const double offset = 0.29 * pitch;
+    auto face = [&](int row, int col) {
+        return image.pixelColor(qRound(image.width() / 2.0 + (col - 4) * pitch - offset),
+                                qRound(image.height() / 2.0 + (row - 4) * pitch - offset));
+    };
+    const QColor top = face(0, 0);
+    const QColor bottom = face(8, 0);
+    const QColor cream(244, 227, 195);
+    CHECK(top != cream && top.red() > top.green() && top.red() > top.blue());
+    CHECK(bottom.green() > bottom.red() && bottom.blue() > bottom.red());
+    for (int row = 0; row < 9; ++row) {
+        const QColor expected = row == 0 ? top : row == 8 ? bottom : cream;
+        for (int col = 0; col < 9; ++col)
+            CHECK(face(row, col) == expected);
+    }
+    return true;
+}
+
 void click(BoardWidget& board, double row, double col) {
     const double pitch = (std::min)(board.width(), board.height()) / 10.0;
     const QPointF point(board.width() / 2.0 + (col - 4) * pitch,
@@ -77,11 +101,15 @@ bool checkWindow() {
         window.resize(size.expandedTo(window.minimumSizeHint()));
         QApplication::processEvents();
         CHECK(window.rect().contains(reset->mapTo(&window, reset->rect().bottomRight())));
+        CHECK(checkTileColors(*board));
         CHECK(hint->text().contains("top row"));
         click(*board, 4, 4);
         CHECK(state.turn == 0 && hint->text().contains("Invalid"));
         click(*board, 7, 4);
         CHECK(state.turn == 1 && state.row[0] == 7 && hint->text().contains("bottom row"));
+        click(*board, 1, 4);
+        CHECK(state.row[1] == 1);
+        CHECK(checkTileColors(*board));
         reset->click();
         CHECK(state.turn == 0 && state.row[0] == 8);
     }
@@ -105,12 +133,14 @@ bool checkWindow() {
             click(*board, 0, row % 2 ? 3 : 2);
     }
     CHECK(state.winner() == 0 && status->text().contains("Player 1 wins"));
+    CHECK(checkTileColors(*board));
     click(*board, 1, 3);
     CHECK(state.row[1] == 0);
     selectors[0]->setCurrentIndex(1);
     CHECK(selectors[1]->isEnabled() && state.winner() == 0);
     reset->click();
     CHECK(state.winner() < 0 && status->text() == "Your turn");
+    CHECK(checkTileColors(*board));
     return true;
 }
 #endif

@@ -80,8 +80,8 @@ static_assert(testGrid.moveAt({90, 560})->row == 7);
 void drawGrid(QPainter& painter, const BoardGeometry& grid) {
     const QColor frame(39, 64, 80);
     const QColor channel(19, 39, 54);
-    const QColor tileEdge(183, 157, 120);
-    const QColor tileFace(244, 227, 195);
+    const QColor creamEdge(183, 157, 120);
+    const QColor cream(244, 227, 195);
     const qreal rim = grid.gap * 1.8;
     const QRectF area(grid.cell(0, 0).topLeft(),
                       grid.cell(boardSize - 1, boardSize - 1).bottomRight());
@@ -93,7 +93,18 @@ void drawGrid(QPainter& painter, const BoardGeometry& grid) {
                             grid.gap, grid.gap);
 
     const qreal radius = grid.gap * 0.55;
+    // Base colors follow the opening position, even after both pawns move.
+    static const GameState opening;
     for (int row = 0; row < boardSize; ++row) {
+        QColor tileFace = cream;
+        QColor tileEdge = creamEdge;
+        for (int player = 0; player < 2; ++player) {
+            if (row == opening.row[player]) {
+                tileFace = QColor::fromHslF(players[player].hslHueF(),
+                                            cream.hslSaturationF() * 0.6, cream.lightnessF());
+                tileEdge = tileFace.darker(135);
+            }
+        }
         for (int col = 0; col < boardSize; ++col) {
             const QRectF tile = grid.cell(row, col);
             painter.setBrush(tileEdge);
