@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QScreen>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -51,7 +52,9 @@ MainWindow::MainWindow() : controller(new GameController(this)), dismiss(new QTi
     layout->addWidget(board, 1);
     layout->addWidget(createPanel());
     setCentralWidget(content);
-    resize(992, 680);
+    // Leave space for the window frame on small or scaled displays.
+    const QSize available = screen()->availableGeometry().size() - QSize(32, 64);
+    resize(QSize(992, 680).boundedTo(available).expandedTo(minimumSizeHint()));
 
     dismiss->setSingleShot(true);
     connect(dismiss, &QTimer::timeout, this, &MainWindow::refreshHint);
@@ -102,10 +105,10 @@ QWidget* MainWindow::createPanel() {
     )").arg(body.pointSize()).arg(qRound(body.pointSizeF() * 1.8)).arg(qRound(body.pointSizeF() * 1.35)));
 
     auto* stack = new QVBoxLayout(panel);
-    stack->setContentsMargins(24, 26, 24, 26);
+    stack->setContentsMargins(24, 18, 24, 18);
     // Reserve room for the player name and inventory even before a computer game starts.
     stack->addStrut(qRound(264 * body.pointSizeF() / 12.0));
-    stack->setSpacing(12);
+    stack->setSpacing(8);
     auto* heading = new QHBoxLayout;
     auto* icon = new QLabel(panel);
     icon->setPixmap(windowIcon().pixmap(QSize(36, 36), devicePixelRatioF()));
@@ -114,17 +117,14 @@ QWidget* MainWindow::createPanel() {
     heading->addWidget(icon);
     heading->addWidget(title, 1);
     stack->addLayout(heading);
-    stack->addSpacing(4);
     addDivider(stack);
     stack->addStretch(1);
 
     status = new QLabel(panel);
     status->setObjectName("status");
     stack->addWidget(status);
-    stack->addSpacing(4);
 
     stack->addLayout(createPlayerRows(panel));
-    stack->addSpacing(4);
     hint = new QLabel(panel);
     hint->setObjectName("hint");
     hint->setWordWrap(true);
@@ -151,7 +151,6 @@ QWidget* MainWindow::createPanel() {
     stack->addWidget(mode);
     stack->addWidget(levelLabel);
     stack->addWidget(difficulty);
-    stack->addSpacing(6);
     auto* reset = new QPushButton(tr("&New game"), panel);
     stack->addWidget(reset);
 
@@ -245,6 +244,13 @@ void MainWindow::refreshHint() {
         hint->setText(tr("Start a new game to play again."));
     else if (controller->aiThinking())
         hint->setText(tr("You play next. Your goal is the top row."));
-    else
-        hint->setText(tr("Click a ring to move your pawn.\nClick a gap to place a wall."));
+    else {
+        const GameState& state = controller->state();
+        const QString goal = GameState::goalRow(state.turn) == 0
+            ? tr("Click a ring. Aim for the top row.")
+            : tr("Click a ring. Aim for the bottom row.");
+        const QString walls = state.wallsLeft[state.turn] > 0
+            ? tr("Click a gap to place a wall.") : tr("You have no walls left.");
+        hint->setText(goal + QLatin1Char('\n') + walls);
+    }
 }

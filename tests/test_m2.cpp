@@ -1,5 +1,133 @@
-// MEMBER 2 tests. Add asserts for your own part.
-int main() {
-    // TODO M2
+// MEMBER 2. CTest links only core. Linking Qt Widgets and the GUI objects
+// additionally exercises the real window and controller through mouse events.
+#include "rules/Rules.h"
+#include <algorithm>
+#include <iostream>
+
+#ifdef QT_WIDGETS_LIB
+#include "gui/BoardWidget.h"
+#include "gui/MainWindow.h"
+#include <QApplication>
+#include <QComboBox>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPushButton>
+#endif
+
+namespace {
+// Keep checks active in the project's default Release build.
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        std::cerr << "Member 2 check failed at line " << __LINE__ << ": " #condition << '\n'; \
+        return false; \
+    } \
+} while (false)
+
+bool checkBoardInputs() {
+    GameState state;
+    // Both players must have displayable targets and correctly oriented goals.
+    for (int player = 0; player < 2; ++player) {
+        CHECK(state.turn == player && state.winner() < 0);
+        CHECK(state.wallsLeft[player] == 10);
+        CHECK(GameState::goalRow(player) == (player == 0 ? 0 : 8));
+        const auto pawns = Rules::pawnMoves(state);
+        for (const Move& move : pawns) {
+            CHECK(move.type == MoveType::Pawn);
+            CHECK(move.row >= 0 && move.row < 9 && move.col >= 0 && move.col < 9);
+        }
+        for (const Move& move : Rules::wallMoves(state)) {
+            CHECK(move.type == MoveType::HWall || move.type == MoveType::VWall);
+            CHECK(move.row >= 0 && move.row < 8 && move.col >= 0 && move.col < 8);
+        }
+        const Move forward{MoveType::Pawn, player == 0 ? 7 : 1, 4};
+        CHECK(std::find(pawns.begin(), pawns.end(), forward) != pawns.end());
+        CHECK(Rules::isLegal(state, forward));
+        state.apply(forward);
+    }
+    return true;
+}
+
+#ifdef QT_WIDGETS_LIB
+void click(BoardWidget& board, double row, double col) {
+    const double pitch = (std::min)(board.width(), board.height()) / 10.0;
+    const QPointF point(board.width() / 2.0 + (col - 4) * pitch,
+                        board.height() / 2.0 + (row - 4) * pitch);
+    const auto global = board.mapToGlobal(point);
+    QMouseEvent press(QEvent::MouseButtonPress, point, global,
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&board, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, point, global,
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&board, &release);
+}
+
+bool checkWindow() {
+    MainWindow window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.show();
+    auto* board = window.findChild<BoardWidget*>();
+    auto* controller = window.findChild<GameController*>();
+    auto* reset = window.findChild<QPushButton*>();
+    auto* status = window.findChild<QLabel*>("status");
+    auto* hint = window.findChild<QLabel*>("hint");
+    const auto selectors = window.findChildren<QComboBox*>();
+    CHECK(board && controller && reset && status && hint && selectors.size() == 2);
+    const GameState& state = controller->state();
+    for (const QSize& size : {QSize(800, 500), QSize(1241, 741), QSize(951, 850)}) {
+        window.resize(size.expandedTo(window.minimumSizeHint()));
+        QApplication::processEvents();
+        CHECK(window.rect().contains(reset->mapTo(&window, reset->rect().bottomRight())));
+        CHECK(hint->text().contains("top row"));
+        click(*board, 4, 4);
+        CHECK(state.turn == 0 && hint->text().contains("Invalid"));
+        click(*board, 7, 4);
+        CHECK(state.turn == 1 && state.row[0] == 7 && hint->text().contains("bottom row"));
+        reset->click();
+        CHECK(state.turn == 0 && state.row[0] == 8);
+    }
+
+    // Click off-center in each gap to avoid the ambiguous crossing.
+    for (MoveType type : {MoveType::HWall, MoveType::VWall}) {
+        const bool horizontal = type == MoveType::HWall;
+        const bool allowed = Rules::isLegal(state, {type, 3, 3});
+        click(*board, horizontal ? 3.5 : 3.25, horizontal ? 3.25 : 3.5);
+        CHECK(state.hWalls[3][3] == (horizontal && allowed));
+        CHECK(state.vWalls[3][3] == (!horizontal && allowed));
+        CHECK(state.wallsLeft[0] == (allowed ? 9 : 10));
+        CHECK(allowed || hint->text().contains("wall"));
+        reset->click();
+    }
+
+    // Move Player 2 out of the way and finish a complete local game.
+    for (int row = 7; row >= 0; --row) {
+        click(*board, row, 4);
+        if (row > 0)
+            click(*board, 0, row % 2 ? 3 : 2);
+    }
+    CHECK(state.winner() == 0 && status->text().contains("Player 1 wins"));
+    click(*board, 1, 3);
+    CHECK(state.row[1] == 0);
+    selectors[0]->setCurrentIndex(1);
+    CHECK(selectors[1]->isEnabled() && state.winner() == 0);
+    reset->click();
+    CHECK(state.winner() < 0 && status->text() == "Your turn");
+    return true;
+}
+#endif
+} // namespace
+
+int main(int argc, char** argv) {
+    if (!checkBoardInputs())
+        return 1;
+#ifdef QT_WIDGETS_LIB
+    QApplication app(argc, argv);
+    if (!checkWindow())
+        return 1;
+    std::cout << "Window interaction checks passed.\n";
+#else
+    (void)argc;
+    (void)argv;
+    std::cout << "Board input checks passed (core only).\n";
+#endif
     return 0;
 }

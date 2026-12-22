@@ -190,7 +190,8 @@ void drawPawns(QPainter& painter, const BoardGeometry& grid, const GameState& st
 } // namespace
 
 BoardWidget::BoardWidget(GameController* c, QWidget* parent) : QWidget(parent), controller(c) {
-    setMinimumSize(600, 600);
+    // At 480 logical pixels a tile is 40 px wide and a wall gap is 8 px wide.
+    setMinimumSize(480, 480);
     setMouseTracking(true);
     connect(controller, &GameController::changed, this, &BoardWidget::refreshMoves);
     refreshMoves();
