@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(Quoridor CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
+file(GLOB CORE CONFIGURE_DEPENDS src/rules/*.cpp src/ai/*.cpp)
+add_library(core ${CORE})
+target_include_directories(core PUBLIC src)
+
+add_executable(quoridor src/main.cpp src/gui/MainWindow.cpp src/gui/BoardWidget.cpp src/gui/GameController.cpp)
+set_target_properties(quoridor PROPERTIES AUTOMOC ON)
+target_link_libraries(quoridor PRIVATE core Qt6::Widgets)
+
+add_executable(experiments src/experiments/main.cpp)
+target_link_libraries(experiments PRIVATE core)
+
+enable_testing()
+foreach(i RANGE 1 5)
+  add_executable(test_m${i} tests/test_m${i}.cpp)
+  target_link_libraries(test_m${i} PRIVATE core)
+  add_test(NAME m${i} COMMAND test_m${i})
+endforeach()
