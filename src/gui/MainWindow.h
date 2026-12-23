@@ -1,5 +1,6 @@
 #pragma once
 #include <QMainWindow>
+#include <array>
 #include <optional>
 
 class GameController;
@@ -18,7 +19,9 @@ private:
     class ResultOverlay;
     QWidget* createPanel();
     QGridLayout* createPlayerRows(QWidget* panel);
-    std::optional<Level> selectedLevel() const;
+    std::array<std::optional<Level>, 2> selectedLevels() const;
+    QString levelName(Level level) const;
+    void updateModeControls();
     void startGame();
     void refreshStatus();
     void refreshHint();
@@ -27,15 +30,17 @@ private:
     GameController* controller;
     QComboBox* mode;
     QComboBox* difficulty;
+    QComboBox* opponentDifficulty;
+    QLabel* levelLabel;
+    QLabel* opponentLevelLabel;
     QPushButton* reset;
     ResultOverlay* result;
     bool resultAnnounced = false;
-    int computerSeat = -1;
     QLabel* status;
     QLabel* hint;
     QLabel* names[2];
     QLabel* counts[2];
     QHBoxLayout* supplies[2];
     QTimer* dismiss;
-    std::optional<Level> activeLevel = std::nullopt;
+    std::array<std::optional<Level>, 2> activeLevels{};
 };

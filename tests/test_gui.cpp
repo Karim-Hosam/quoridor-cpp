@@ -7,11 +7,13 @@
 #include "gui/MainWindow.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QEventLoop>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QTimer>
 #endif
 
 namespace {
@@ -148,9 +150,32 @@ bool checkWindow() {
     auto* status = window.findChild<QLabel*>("status");
     auto* hint = window.findChild<QLabel*>("hint");
     const auto selectors = window.findChildren<QComboBox*>();
-    CHECK(board && controller && reset && status && hint && selectors.size() == 2);
+    auto* mode = window.findChild<QComboBox*>("mode");
+    auto* firstAI = window.findChild<QComboBox*>("difficulty");
+    auto* secondAI = window.findChild<QComboBox*>("opponentDifficulty");
+    CHECK(board && controller && reset && status && hint && selectors.size() == 3);
+    CHECK(mode && firstAI && secondAI && mode->count() == 3);
+    CHECK(firstAI->count() == 3 && secondAI->count() == 3);
+    CHECK(secondAI->isHidden());
     CHECK(overlay && card && headline && play && view && overlay->isHidden());
     const GameState& state = controller->state();
+
+    mode->setCurrentIndex(2);
+    CHECK(!secondAI->isHidden());
+    QEventLoop firstAIMove;
+    const auto firstMoveConnection = QObject::connect(
+        controller, &GameController::changed, &firstAIMove, [&] {
+            if (controller->state().turn == 1) firstAIMove.quit();
+        });
+    reset->click();
+    QTimer::singleShot(5000, &firstAIMove, &QEventLoop::quit);
+    firstAIMove.exec();
+    QObject::disconnect(firstMoveConnection);
+    CHECK(state.turn == 1 && controller->aiThinking());
+    mode->setCurrentIndex(0);
+    reset->click();
+    CHECK(state.turn == 0 && !controller->aiThinking());
+
     for (const QSize& size : {QSize(800, 500), QSize(1241, 741), QSize(951, 850)}) {
         window.resize(size.expandedTo(window.minimumSizeHint()));
         QApplication::processEvents();
@@ -219,8 +244,8 @@ bool checkWindow() {
 
     // A pending computer selection must not relabel the current local match.
     reset->click();
-    selectors[0]->setCurrentIndex(1);
-    selectors[1]->setCurrentIndex(1);
+    mode->setCurrentIndex(1);
+    firstAI->setCurrentIndex(1);
     finishAsPlayerOne();
     CHECK(overlay->isVisible() && headline->text() == "Player 1 Wins!");
     int resets = 0;
