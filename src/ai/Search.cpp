@@ -2,8 +2,6 @@
 #include "AI.h"
 #include "rules/Rules.h"
 #include <algorithm>
-#include <cstdint>
-#include <optional>
 #include <vector>
 
 namespace {
@@ -23,36 +21,29 @@ int terminalScoreFor(int winner, int viewer, int ply) {
     return winner == viewer ? (Evaluator::WIN - ply) : -(Evaluator::WIN - ply);
 }
 
-int toTTScore(int score, int ply) {
-    if (score > MATE_THRESHOLD) return score + ply;
-    if (score < -MATE_THRESHOLD) return score - ply;
-    return score;
+bool samePosition(const GameState& left, const GameState& right) {
+    if (left.turn != right.turn ||
+        left.wallsLeft[0] != right.wallsLeft[0] ||
+        left.wallsLeft[1] != right.wallsLeft[1] ||
+        left.row[0] != right.row[0] || left.row[1] != right.row[1] ||
+        left.col[0] != right.col[0] || left.col[1] != right.col[1])
+        return false;
+
+    for (int row = 0; row < 8; ++row) {
+        for (int col = 0; col < 8; ++col) {
+            if (left.hWalls[row][col] != right.hWalls[row][col] ||
+                left.vWalls[row][col] != right.vWalls[row][col])
+                return false;
+        }
+    }
+    return true;
 }
 
-int fromTTScore(int score, int ply) {
-    if (score > MATE_THRESHOLD) return score - ply;
-    if (score < -MATE_THRESHOLD) return score + ply;
-    return score;
-}
-
-std::vector<Move> generateMoves(const GameState& s, bool useCandidateWalls) {
-    auto moves = Rules::pawnMoves(s);
-    if (s.wallsLeft[s.turn] > 0) {
-        auto walls = useCandidateWalls ? CandidateWalls::generate(s) : Rules::wallMoves(s);
-        moves.insert(moves.end(), walls.begin(), walls.end());
-    }
-    if (moves.empty()) {
-        moves = Rules::legalMoves(s);
-    }
-    return moves;
-}
-
-int countRepeats(const std::vector<std::uint64_t>& historyHashes, std::uint64_t key) {
-    int count = 0;
-    for (std::uint64_t h : historyHashes) {
-        if (h == key) ++count;
-    }
-    return count;
+int countRepeats(const std::vector<GameState>& history, const GameState& position) {
+    return static_cast<int>(std::count_if(history.begin(), history.end(),
+                                          [&](const GameState& previous) {
+                                              return samePosition(previous, position);
+                                          }));
 }
 
 int minimax(GameState& s, int depth, int ply, int rootPlayer, long long& nodes) {
@@ -99,6 +90,7 @@ Move MinimaxPlayer::chooseMove(GameState s, const std::vector<GameState>&, Clock
     ++stats.nodes;
 
     if (searchDepth == 0) {
+        stats.iterationNodes = stats.nodes;
         return moves.front();
     }
 
@@ -113,6 +105,7 @@ Move MinimaxPlayer::chooseMove(GameState s, const std::vector<GameState>&, Clock
             bestMove = m;
         }
     }
+    stats.iterationNodes = stats.nodes;
     return bestMove;
 }
 
@@ -120,7 +113,7 @@ Move HardPlayer::chooseMove(GameState s, const std::vector<GameState>& history, 
     stats = SearchStats{};
     if (s.winner() >= 0) return Move{};
 
-    auto rootMoves = generateMoves(s, useCandidateWalls);
+    auto rootMoves = Rules::legalMoves(s);
     if (rootMoves.empty()) return Move{};
     if (rootMoves.size() == 1) {
         stats.depth = 1;
@@ -128,40 +121,20 @@ Move HardPlayer::chooseMove(GameState s, const std::vector<GameState>& history, 
         return rootMoves.front();
     }
 
-    std::vector<std::uint64_t> historyHashes;
-    historyHashes.reserve(history.size());
-    for (const GameState& prev : history) {
-        historyHashes.push_back(Zobrist::hash(prev));
-    }
-
     Move bestMove = rootMoves.front();
     const int limitDepth = std::max(1, std::min(maxDepth, 63));
-    const std::uint64_t rootKey = useTable ? Zobrist::hash(s) : 0;
 
     for (int d = 1; d <= limitDepth; ++d) {
         if (Clock::now() >= deadline) break;
 
         try {
+            const long long iterationStartNodes = stats.nodes;
             ++stats.nodes;
-            std::optional<Move> hintMove = (d > 1) ? std::optional<Move>(bestMove) : std::nullopt;
-            if (!hintMove && useTable) {
-                if (auto entry = table.probe(rootKey)) {
-                    hintMove = entry->best;
-                }
-            }
-            orderer.order(s, rootMoves, hintMove, 0);
-            if (hintMove) {
-                auto it = std::find(rootMoves.begin(), rootMoves.end(), *hintMove);
-                if (it != rootMoves.end() && it != rootMoves.begin()) {
-                    std::iter_swap(rootMoves.begin(), it);
-                }
-            }
 
             int alpha = -INF;
             const int beta = INF;
             Move iterBestMove = rootMoves.front();
             int iterBestScore = -INF;
-            bool anyRepeatPenalty = false;
 
             for (std::size_t i = 0; i < rootMoves.size(); ++i) {
                 if (Clock::now() >= deadline) {
@@ -173,11 +146,10 @@ Move HardPlayer::chooseMove(GameState s, const std::vector<GameState>& history, 
                 {
                     UndoGuard guard{s, s.apply(m)};
                     int penalty = 0;
-                    if (!historyHashes.empty()) {
-                        const int repeats = countRepeats(historyHashes, Zobrist::hash(s));
+                    if (!history.empty()) {
+                        const int repeats = countRepeats(history, s);
                         if (repeats > 0) {
                             penalty = 50 * std::min(repeats, 4);
-                            anyRepeatPenalty = true;
                         }
                     }
 
@@ -212,10 +184,7 @@ Move HardPlayer::chooseMove(GameState s, const std::vector<GameState>& history, 
 
             bestMove = iterBestMove;
             stats.depth = d;
-
-            if (useTable && !anyRepeatPenalty) {
-                table.store(TTEntry{rootKey, d, toTTScore(iterBestScore, 0), Bound::Exact, bestMove});
-            }
+            stats.iterationNodes = stats.nodes - iterationStartNodes;
 
             if (iterBestScore >= MATE_THRESHOLD) {
                 break;
@@ -242,33 +211,12 @@ int HardPlayer::alphaBeta(GameState& s, int depth, int ply, int alpha, int beta,
         return Evaluator::evaluate(s, s.turn);
     }
 
-    const int origAlpha = alpha;
-    const std::uint64_t key = useTable ? Zobrist::hash(s) : 0;
-    std::optional<Move> ttMove;
-
-    if (useTable) {
-        if (auto entry = table.probe(key)) {
-            ttMove = entry->best;
-            if (entry->depth >= depth) {
-                const int ttScore = fromTTScore(entry->score, ply);
-                if (entry->bound == Bound::Exact) return ttScore;
-                if (entry->bound == Bound::Lower && ttScore >= beta) return ttScore;
-                if (entry->bound == Bound::Upper && ttScore <= alpha) return ttScore;
-            }
-        }
-    }
-
-    auto moves = generateMoves(s, useCandidateWalls);
+    auto moves = Rules::legalMoves(s);
     if (moves.empty()) {
         return Evaluator::evaluate(s, s.turn);
     }
 
-    const int safePly = std::min(ply, 63);
-    orderer.order(s, moves, ttMove, safePly);
-
-    Move bestMove = moves.front();
     int bestScore = -INF;
-    bool anyReducedFailLow = false;
 
     for (std::size_t i = 0; i < moves.size(); ++i) {
         const Move& m = moves[i];
@@ -279,48 +227,20 @@ int HardPlayer::alphaBeta(GameState& s, int depth, int ply, int alpha, int beta,
             if (i == 0) {
                 score = -alphaBeta(s, depth - 1, ply + 1, -beta, -alpha, deadline);
             } else {
-                int reduction = 0;
-                if (depth >= 3 && i >= 4 && m.type != MoveType::Pawn &&
-                    alpha > -MATE_THRESHOLD && beta < MATE_THRESHOLD) {
-                    reduction = (depth >= 6 && i >= 12) ? 2 : 1;
-                }
-                const int reducedDepth = std::max(0, depth - 1 - reduction);
-
-                score = -alphaBeta(s, reducedDepth, ply + 1, -alpha - 1, -alpha, deadline);
-                if (score > alpha && reduction > 0) {
-                    score = -alphaBeta(s, depth - 1, ply + 1, -alpha - 1, -alpha, deadline);
-                } else if (reduction > 0) {
-                    anyReducedFailLow = true;
-                }
+                score = -alphaBeta(s, depth - 1, ply + 1, -alpha - 1, -alpha, deadline);
                 if (score > alpha && score < beta) {
                     score = -alphaBeta(s, depth - 1, ply + 1, -beta, -alpha, deadline);
                 }
             }
         }
 
-        if (score > bestScore) {
-            bestScore = score;
-            bestMove = m;
-        }
+        if (score > bestScore) bestScore = score;
         if (score > alpha) {
             alpha = score;
         }
         if (alpha >= beta) {
-            orderer.recordCutoff(m, depth, safePly);
             break;
         }
-    }
-
-    if (useTable) {
-        Bound bound = Bound::Exact;
-        int ttStoreScore = bestScore;
-        if (bestScore <= origAlpha) {
-            bound = Bound::Upper;
-            if (anyReducedFailLow) ttStoreScore = origAlpha;
-        } else if (bestScore >= beta) {
-            bound = Bound::Lower;
-        }
-        table.store(TTEntry{key, depth, toTTScore(ttStoreScore, ply), bound, bestMove});
     }
 
     return bestScore;

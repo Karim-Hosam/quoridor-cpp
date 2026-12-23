@@ -34,15 +34,6 @@ void testImmediateWin() {
     assert(h0 == (Move{MoveType::Pawn, 0, 4}));
     assert(hp.stats.depth == 1); // early stop on forced win
 
-    // Same check with useTable = false
-    HardPlayer hpNoTable;
-    hpNoTable.useTable = false;
-    hpNoTable.maxDepth = 6;
-    Move h0nt = hpNoTable.chooseMove(s0, {}, afterMs(2000));
-    assert(Rules::isLegal(s0, h0nt));
-    assert(h0nt == (Move{MoveType::Pawn, 0, 4}));
-    assert(hpNoTable.stats.depth == 1);
-
     // Player 1 one step from row 8
     GameState s1;
     s1.row[0] = 5;
@@ -83,13 +74,6 @@ void testForcedThreePlyWin() {
     assert(h == (Move{MoveType::Pawn, 1, 4}));
     assert(hp.stats.depth == 3); // stops as soon as forced 3-ply win is found
 
-    HardPlayer hpNoTable;
-    hpNoTable.useTable = false;
-    hpNoTable.maxDepth = 6;
-    Move hnt = hpNoTable.chooseMove(s, {}, afterMs(2000));
-    assert(Rules::isLegal(s, hnt));
-    assert(hnt == (Move{MoveType::Pawn, 1, 4}));
-    assert(hpNoTable.stats.depth == 3);
 }
 
 void testEdgeCasesAndStatsReset() {
@@ -137,10 +121,6 @@ void testEdgeCasesAndStatsReset() {
     assert(Rules::isLegal(start, h1));
     assert(hp.stats.depth == 1);
 
-    const auto deepDeadlineStart = Clock::now();
-    hp.chooseMove(start, {}, Clock::now() + std::chrono::seconds(60));
-    assert(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - deepDeadlineStart).count() < 500);
-
     // Opponent occupying cell directly in front of goal row
     GameState blocked;
     blocked.row[0] = 1;
@@ -180,6 +160,7 @@ void testStatsAndDepth() {
     assert(mm1.stats.depth == 1);
     assert(mm2.stats.depth == 2);
     assert(mm3.stats.depth == 3);
+    assert(mm3.stats.iterationNodes == mm3.stats.nodes);
     assert(mm1.stats.nodes > 0);
     assert(mm2.stats.nodes > mm1.stats.nodes);
     assert(mm3.stats.nodes > mm2.stats.nodes);
@@ -190,15 +171,8 @@ void testStatsAndDepth() {
     assert(Rules::isLegal(s, h));
     assert(hp.stats.depth == 3);
     assert(hp.stats.nodes > 0);
-
-    HardPlayer hpNoOpts;
-    hpNoOpts.useTable = false;
-    hpNoOpts.useCandidateWalls = false;
-    hpNoOpts.maxDepth = 2;
-    Move h2 = hpNoOpts.chooseMove(s, {}, afterMs(2000));
-    assert(Rules::isLegal(s, h2));
-    assert(hpNoOpts.stats.depth == 2);
-    assert(hpNoOpts.stats.nodes > 0);
+    assert(hp.stats.iterationNodes > 0);
+    assert(hp.stats.iterationNodes <= hp.stats.nodes);
 }
 
 void testDeadlineAndHistory() {

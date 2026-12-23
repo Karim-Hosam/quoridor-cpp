@@ -20,6 +20,8 @@
 namespace {
 const QColor pawnColors[] = {QColor(0, 103, 98), QColor(171, 52, 40)};
 
+enum class GameMode { HumanVsHuman, HumanVsComputer, ComputerVsComputer };
+
 QIcon boardIcon() {
     QPixmap image(96, 96);
     image.fill(Qt::transparent);
@@ -297,32 +299,44 @@ QWidget* MainWindow::createPanel() {
     stack->addStretch(1);
 
     mode = new QComboBox(panel);
-    mode->addItem(tr("Human vs Human"), false);
-    mode->addItem(tr("Human vs Computer"), true);
+    mode->setObjectName("mode");
+    mode->addItem(tr("Human vs Human"), static_cast<int>(GameMode::HumanVsHuman));
+    mode->addItem(tr("Human vs Computer"), static_cast<int>(GameMode::HumanVsComputer));
+    mode->addItem(tr("Computer vs Computer"), static_cast<int>(GameMode::ComputerVsComputer));
     difficulty = new QComboBox(panel);
+    difficulty->setObjectName("difficulty");
     difficulty->addItem(tr("Easy"), static_cast<int>(Level::Easy));
     difficulty->addItem(tr("Medium"), static_cast<int>(Level::Medium));
     difficulty->addItem(tr("Hard"), static_cast<int>(Level::Hard));
-    difficulty->addItem(tr("Random"), static_cast<int>(Level::Random));
-    difficulty->setEnabled(false);
+    opponentDifficulty = new QComboBox(panel);
+    opponentDifficulty->setObjectName("opponentDifficulty");
+    opponentDifficulty->addItem(tr("Easy"), static_cast<int>(Level::Easy));
+    opponentDifficulty->addItem(tr("Medium"), static_cast<int>(Level::Medium));
+    opponentDifficulty->addItem(tr("Hard"), static_cast<int>(Level::Hard));
     auto* modeLabel = new QLabel(tr("Game &mode"), panel);
     modeLabel->setBuddy(mode);
-    auto* levelLabel = new QLabel(tr("&Difficulty"), panel);
+    levelLabel = new QLabel(tr("&Difficulty"), panel);
     levelLabel->setBuddy(difficulty);
+    opponentLevelLabel = new QLabel(tr("Player &2 AI"), panel);
+    opponentLevelLabel->setBuddy(opponentDifficulty);
     stack->addWidget(modeLabel);
     stack->addWidget(mode);
     stack->addWidget(levelLabel);
     stack->addWidget(difficulty);
+    stack->addWidget(opponentLevelLabel);
+    stack->addWidget(opponentDifficulty);
     reset = new QPushButton(tr("&New game"), panel);
     reset->setObjectName("newGame");
     stack->addWidget(reset);
 
     connect(mode, &QComboBox::currentIndexChanged, this, [this] {
-        difficulty->setEnabled(mode->currentData().toBool());
+        updateModeControls();
         refreshHint();
     });
     connect(difficulty, &QComboBox::currentIndexChanged, this, &MainWindow::refreshHint);
+    connect(opponentDifficulty, &QComboBox::currentIndexChanged, this, &MainWindow::refreshHint);
     connect(reset, &QPushButton::clicked, this, &MainWindow::startGame);
+    updateModeControls();
     return panel;
 }
 
@@ -359,22 +373,52 @@ QGridLayout* MainWindow::createPlayerRows(QWidget* panel) {
     return players;
 }
 
-std::optional<Level> MainWindow::selectedLevel() const {
-    if (!mode->currentData().toBool())
-        return std::nullopt;
-    return static_cast<Level>(difficulty->currentData().toInt());
+std::array<std::optional<Level>, 2> MainWindow::selectedLevels() const {
+    const auto level = [](const QComboBox* selector) {
+        return static_cast<Level>(selector->currentData().toInt());
+    };
+    switch (static_cast<GameMode>(mode->currentData().toInt())) {
+        case GameMode::HumanVsHuman:
+            return {};
+        case GameMode::HumanVsComputer:
+            return {std::nullopt, level(difficulty)};
+        case GameMode::ComputerVsComputer:
+            return {level(difficulty), level(opponentDifficulty)};
+    }
+    return {};
+}
+
+QString MainWindow::levelName(Level level) const {
+    switch (level) {
+        case Level::Random: return tr("Random");
+        case Level::Easy: return tr("Easy");
+        case Level::Medium: return tr("Medium");
+        case Level::Hard: return tr("Hard");
+    }
+    return {};
+}
+
+void MainWindow::updateModeControls() {
+    const auto selectedMode = static_cast<GameMode>(mode->currentData().toInt());
+    const bool hasAI = selectedMode != GameMode::HumanVsHuman;
+    const bool hasTwoAIs = selectedMode == GameMode::ComputerVsComputer;
+    difficulty->setEnabled(hasAI);
+    levelLabel->setText(hasTwoAIs ? tr("Player &1 AI") : tr("&Difficulty"));
+    opponentLevelLabel->setVisible(hasTwoAIs);
+    opponentDifficulty->setVisible(hasTwoAIs);
+    opponentDifficulty->setEnabled(hasTwoAIs);
 }
 
 void MainWindow::startGame() {
     // changed() runs synchronously, so publish the applied selection first.
-    activeLevel = selectedLevel();
-    controller->newGame(activeLevel);
+    activeLevels = selectedLevels();
+    controller->newGame(activeLevels[0], activeLevels[1]);
 }
 
 void MainWindow::dismissResult() {
     result->dismiss();
     mode->setEnabled(true);
-    difficulty->setEnabled(mode->currentData().toBool());
+    updateModeControls();
     reset->setEnabled(true);
     reset->setFocus(Qt::OtherFocusReason);
 }
@@ -382,16 +426,16 @@ void MainWindow::dismissResult() {
 void MainWindow::refreshStatus() {
     const GameState& state = controller->state();
     const int winner = state.winner();
-    if (activeLevel && winner < 0) {
-        // aiThinking() is false once the game ends. Remember the live assignment.
-        computerSeat = controller->aiThinking() ? state.turn : 1 - state.turn;
-        const int index = difficulty->findData(static_cast<int>(*activeLevel));
-        names[1 - computerSeat]->setText(tr("You"));
-        names[computerSeat]->setText(tr("Computer (%1)").arg(difficulty->itemText(index)));
-    } else if (!activeLevel) {
-        computerSeat = -1;
-        names[0]->setText(tr("Player 1"));
-        names[1]->setText(tr("Player 2"));
+    const bool hasAI = activeLevels[0].has_value() || activeLevels[1].has_value();
+    const bool hasTwoAIs = activeLevels[0].has_value() && activeLevels[1].has_value();
+    for (int p = 0; p < 2; ++p) {
+        if (activeLevels[p]) {
+            const QString name = levelName(*activeLevels[p]);
+            names[p]->setText(hasTwoAIs ? tr("AI %1 (%2)").arg(p + 1).arg(name)
+                                        : tr("Computer (%1)").arg(name));
+        } else {
+            names[p]->setText(hasAI ? tr("You") : tr("Player %1").arg(p + 1));
+        }
     }
     for (int p = 0; p < 2; ++p) {
         const int left = state.wallsLeft[p];
@@ -401,19 +445,24 @@ void MainWindow::refreshStatus() {
     }
 
     if (winner >= 0) {
-        const bool lost = activeLevel && winner == computerSeat;
-        status->setText(activeLevel ? (lost ? tr("Computer wins!") : tr("You win!"))
-                                    : tr("Player %1 wins!").arg(winner + 1));
+        const bool computerWon = activeLevels[winner].has_value();
+        status->setText(hasTwoAIs ? tr("AI %1 wins!").arg(winner + 1)
+                                  : hasAI ? (computerWon ? tr("Computer wins!") : tr("You win!"))
+                                          : tr("Player %1 wins!").arg(winner + 1));
         // View Board keeps the match terminal, even if changed() fires again.
         if (!resultAnnounced) {
             resultAnnounced = true;
             mode->setEnabled(false);
             difficulty->setEnabled(false);
+            opponentDifficulty->setEnabled(false);
             reset->setEnabled(false);
-            if (activeLevel) {
-                result->present(winner, lost ? tr("Defeat!") : tr("Victory!"),
-                                lost ? tr("The computer reached its goal first.")
-                                     : tr("You defeated the computer."));
+            if (hasTwoAIs) {
+                result->present(winner, tr("AI %1 Wins!").arg(winner + 1),
+                                tr("%1 reached the goal first.").arg(names[winner]->text()));
+            } else if (hasAI) {
+                result->present(winner, computerWon ? tr("Defeat!") : tr("Victory!"),
+                                computerWon ? tr("The computer reached its goal first.")
+                                            : tr("You defeated the computer."));
             } else {
                 result->present(winner, tr("Player %1 Wins!").arg(winner + 1),
                                 GameState::goalRow(winner) == 0 ? tr("First to the top row")
@@ -426,21 +475,23 @@ void MainWindow::refreshStatus() {
             dismissResult();
         }
         if (controller->aiThinking())
-            status->setText(tr("Computer is thinking…"));
+            status->setText(hasTwoAIs ? tr("%1 is thinking…").arg(names[state.turn]->text())
+                                      : tr("Computer is thinking…"));
         else
-            status->setText(activeLevel ? tr("Your turn") : tr("Player %1 to move").arg(state.turn + 1));
+            status->setText(hasAI ? tr("Your turn") : tr("Player %1 to move").arg(state.turn + 1));
     }
     refreshHint();
 }
 
 void MainWindow::refreshHint() {
     dismiss->stop();
-    if (selectedLevel() != activeLevel)
+    if (selectedLevels() != activeLevels)
         hint->setText(tr("Choose New game to apply the new settings."));
     else if (controller->state().winner() >= 0)
         hint->setText(tr("Start a new game to play again."));
     else if (controller->aiThinking())
-        hint->setText(tr("You play next. Your goal is the top row."));
+        hint->setText(controller->aiVsAi() ? tr("Watch the computers play.")
+                                           : tr("You play next. Your goal is the top row."));
     else {
         const GameState& state = controller->state();
         const QString goal = GameState::goalRow(state.turn) == 0
