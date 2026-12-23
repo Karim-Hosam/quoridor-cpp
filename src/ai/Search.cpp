@@ -1,5 +1,4 @@
-// MEMBER 4: minimax and hard (alpha-beta) search.
-// Edit only this file for M4 work. Uses Evaluator + M5 speed-ups via AI.h.
+// Minimax and iterative-deepening alpha-beta search.
 #include "AI.h"
 #include "rules/Rules.h"
 #include <algorithm>
@@ -285,7 +284,7 @@ int HardPlayer::alphaBeta(GameState& s, int depth, int ply, int alpha, int beta,
                     alpha > -MATE_THRESHOLD && beta < MATE_THRESHOLD) {
                     reduction = (depth >= 6 && i >= 12) ? 2 : 1;
                 }
-                const int reducedDepth = std::max(1, depth - 1 - reduction);
+                const int reducedDepth = std::max(0, depth - 1 - reduction);
 
                 score = -alphaBeta(s, reducedDepth, ply + 1, -alpha - 1, -alpha, deadline);
                 if (score > alpha && reduction > 0) {
