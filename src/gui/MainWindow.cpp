@@ -1,9 +1,12 @@
 #include "MainWindow.h"
 #include "BoardWidget.h"
+#include "core/SaveLoad.h"
 #include <QComboBox>
+#include <QFileDialog>
 #include <QFrame>
 #include <QGraphicsOpacityEffect>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
@@ -263,10 +266,19 @@ QWidget* MainWindow::createPanel() {
         QComboBox:disabled { color: #9db2bf; background: #203949; border-color: #365161; }
         QComboBox:focus { border-color: #ffca66; }
         QPushButton { color: #122635; background: #ffb93a; border-color: #ffb93a; font-weight: bold; }
-        QPushButton:hover { background: #ffcd70; }
-        QPushButton:pressed { background: #e8a227; }
-        QPushButton:focus { border-color: white; }
-    )").arg(body.pointSize()).arg(qRound(body.pointSizeF() * 1.8)).arg(qRound(body.pointSizeF() * 1.35)));
+            QPushButton:hover { background: #ffcd70; }
+            QPushButton:pressed { background: #e8a227; }
+            QPushButton:focus { border-color: white; }
+            QPushButton#undoButton, QPushButton#redoButton, QPushButton#pauseButton,
+            QPushButton#saveButton, QPushButton#loadButton {
+                color: #f5f8fa; background: #203949; border-color: #567584;
+            }
+            QPushButton#undoButton:hover, QPushButton#redoButton:hover, QPushButton#pauseButton:hover,
+            QPushButton#saveButton:hover, QPushButton#loadButton:hover { background: #2b4c60; }
+            QPushButton#undoButton:pressed, QPushButton#redoButton:pressed, QPushButton#pauseButton:pressed,
+            QPushButton#saveButton:pressed, QPushButton#loadButton:pressed { background: #152d3d; }
+            QPushButton:disabled { color: #9db2bf; background: #203949; border-color: #365161; }
+        )").arg(body.pointSize()).arg(qRound(body.pointSizeF() * 1.8)).arg(qRound(body.pointSizeF() * 1.35)));
 
     auto* stack = new QVBoxLayout(panel);
     stack->setContentsMargins(24, 18, 24, 18);
@@ -329,6 +341,26 @@ QWidget* MainWindow::createPanel() {
     reset->setObjectName("newGame");
     stack->addWidget(reset);
 
+    undoButton = new QPushButton(tr("&Undo"), panel);
+    undoButton->setObjectName("undoButton");
+    undoButton->setShortcut(QKeySequence::Undo);
+    redoButton = new QPushButton(tr("&Redo"), panel);
+    redoButton->setObjectName("redoButton");
+    redoButton->setShortcut(QKeySequence::Redo);
+    pauseButton = new QPushButton(tr("&Pause AI"), panel);
+    pauseButton->setObjectName("pauseButton");
+    saveButton = new QPushButton(tr("&Save…"), panel);
+    saveButton->setObjectName("saveButton");
+    saveButton->setShortcut(QKeySequence::Save);
+    loadButton = new QPushButton(tr("&Load…"), panel);
+    loadButton->setObjectName("loadButton");
+    loadButton->setShortcut(QKeySequence::Open);
+    auto* actions = new QHBoxLayout;
+    actions->setSpacing(6);
+    for (QPushButton* button : {undoButton, redoButton, pauseButton, saveButton, loadButton})
+        actions->addWidget(button);
+    stack->addLayout(actions);
+
     connect(mode, &QComboBox::currentIndexChanged, this, [this] {
         updateModeControls();
         refreshHint();
@@ -336,6 +368,13 @@ QWidget* MainWindow::createPanel() {
     connect(difficulty, &QComboBox::currentIndexChanged, this, &MainWindow::refreshHint);
     connect(opponentDifficulty, &QComboBox::currentIndexChanged, this, &MainWindow::refreshHint);
     connect(reset, &QPushButton::clicked, this, &MainWindow::startGame);
+    connect(undoButton, &QPushButton::clicked, controller, &GameController::undo);
+    connect(redoButton, &QPushButton::clicked, controller, &GameController::redo);
+    connect(pauseButton, &QPushButton::clicked, this, [this] {
+        controller->setAiPaused(!controller->aiPaused());
+    });
+    connect(saveButton, &QPushButton::clicked, this, &MainWindow::saveGame);
+    connect(loadButton, &QPushButton::clicked, this, &MainWindow::loadGame);
     updateModeControls();
     return panel;
 }
@@ -414,6 +453,24 @@ void MainWindow::startGame() {
     activeLevels = selectedLevels();
     controller->newGame(activeLevels[0], activeLevels[1]);
 }
+void MainWindow::saveGame() {
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save game"), QString(),
+                                                      tr("Quoridor save (*.txt)"));
+    if (path.isEmpty()) return;
+    if (!SaveLoad::saveGame(controller->state(), path.toStdString()))
+        hint->setText(tr("Could not save the game."));
+}
+void MainWindow::loadGame() {
+    const QString path = QFileDialog::getOpenFileName(this, tr("Load game"), QString(),
+                                                      tr("Quoridor save (*.txt)"));
+    if (path.isEmpty()) return;
+    GameState loaded;
+    if (!SaveLoad::loadGame(path.toStdString(), loaded)) {
+        hint->setText(tr("Could not load the save file."));
+        return;
+    }
+    controller->load(loaded);
+}
 
 void MainWindow::dismissResult() {
     result->dismiss();
@@ -442,6 +499,17 @@ void MainWindow::refreshStatus() {
         counts[p]->setText(left == 1 ? tr("1 wall") : tr("%1 walls").arg(left));
         for (int i = 0; i < supplies[p]->count(); ++i)
             supplies[p]->itemAt(i)->widget()->setEnabled(i < left);
+    }
+    undoButton->setEnabled(controller->canUndo());
+    redoButton->setEnabled(controller->canRedo());
+    pauseButton->setText(controller->aiPaused() ? tr("&Resume AI") : tr("&Pause AI"));
+    pauseButton->setEnabled(hasAI && winner < 0);
+    saveButton->setEnabled(!controller->aiBusy());
+    loadButton->setEnabled(!controller->aiBusy());
+
+    if (winner < 0 && resultAnnounced) {
+        resultAnnounced = false;
+        dismissResult();
     }
 
     if (winner >= 0) {
@@ -474,7 +542,9 @@ void MainWindow::refreshStatus() {
             resultAnnounced = false;
             dismissResult();
         }
-        if (controller->aiThinking())
+        if (controller->aiPaused())
+            status->setText(tr("Game paused"));
+        else if (controller->aiThinking())
             status->setText(hasTwoAIs ? tr("%1 is thinking…").arg(names[state.turn]->text())
                                       : tr("Computer is thinking…"));
         else

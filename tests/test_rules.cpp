@@ -2,9 +2,12 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include "core/SaveLoad.h"
 #include "rules/Rules.h"
 #include <cassert>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 
 bool has(const std::vector<Move>& moves, Move m) {
     return std::find(moves.begin(), moves.end(), m) != moves.end();
@@ -90,5 +93,50 @@ int main() {
     assert(Rules::wallMoves(board).empty());
     assert(!Rules::isLegal(board, {MoveType::HWall, 0, 0}));
     assert(Rules::legalMoves(board).size() == 3);
+
+    const auto savePath = std::filesystem::temp_directory_path() / "quoridor-save-test.txt";
+    GameState saved;
+    for (const Move& m : {Move{MoveType::HWall, 2, 3}, Move{MoveType::VWall, 4, 5},
+                          Move{MoveType::Pawn, 7, 4}, Move{MoveType::Pawn, 1, 4}}) {
+        assert(Rules::isLegal(saved, m));
+        saved.apply(m);
+    }
+    assert(SaveLoad::saveGame(saved, savePath.string()));
+    GameState loaded;
+    assert(SaveLoad::loadGame(savePath.string(), loaded));
+    assert(loaded.turn == saved.turn);
+    assert(loaded.row[0] == saved.row[0] && loaded.col[0] == saved.col[0]);
+    assert(loaded.row[1] == saved.row[1] && loaded.col[1] == saved.col[1]);
+    assert(loaded.wallsLeft[0] == saved.wallsLeft[0] && loaded.wallsLeft[1] == saved.wallsLeft[1]);
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c) {
+            assert(loaded.hWalls[r][c] == saved.hWalls[r][c]);
+            assert(loaded.vWalls[r][c] == saved.vWalls[r][c]);
+        }
+    assert(Rules::legalMoves(loaded).size() == Rules::legalMoves(saved).size());
+    assert(PathFinder::distance(loaded, 0) == PathFinder::distance(saved, 0));
+
+    {
+        std::ofstream bad(savePath);
+        bad << "QUORIDOR 1\nturn 0\npawns 8 4 0 4\nwallsLeft 10 10\nhWalls 1 3 3\nvWalls 1 3 3\n";
+    }
+    assert(!SaveLoad::loadGame(savePath.string(), loaded));
+    {
+        std::ofstream bad(savePath);
+        bad << "QUORIDOR 1\nturn 0\npawns 8 4 0 4\nwallsLeft 10 10\nhWalls 2 3 3 3 3\nvWalls 0\n";
+    }
+    assert(!SaveLoad::loadGame(savePath.string(), loaded));
+    {
+        std::ofstream bad(savePath);
+        bad << "QUORIDOR 1\nturn 0 trailing\npawns 8 4 0 4\nwallsLeft 10 10\nhWalls 0\nvWalls 0\n";
+    }
+    assert(!SaveLoad::loadGame(savePath.string(), loaded));
+    {
+        std::ofstream bad(savePath);
+        bad << "QUORIDOR 1\nturn 0\npawns 8 4 0 4\nwallsLeft 9 9\nhWalls 0\nvWalls 0\n";
+    }
+    assert(!SaveLoad::loadGame(savePath.string(), loaded));
+    assert(!SaveLoad::loadGame(savePath.string() + ".missing", loaded));
+    std::filesystem::remove(savePath);
     return 0;
 }

@@ -8,7 +8,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 find_package(Threads REQUIRED)
 
-file(GLOB CORE CONFIGURE_DEPENDS src/rules/*.cpp src/ai/*.cpp)
+file(GLOB CORE CONFIGURE_DEPENDS src/core/*.cpp src/rules/*.cpp src/ai/*.cpp)
 add_library(core ${CORE})
 target_include_directories(core PUBLIC src)
 

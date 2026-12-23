@@ -149,11 +149,17 @@ bool checkWindow() {
     auto* view = window.findChild<QPushButton*>("viewBoard");
     auto* status = window.findChild<QLabel*>("status");
     auto* hint = window.findChild<QLabel*>("hint");
+    auto* undo = window.findChild<QPushButton*>("undoButton");
+    auto* redo = window.findChild<QPushButton*>("redoButton");
+    auto* pause = window.findChild<QPushButton*>("pauseButton");
+    auto* save = window.findChild<QPushButton*>("saveButton");
+    auto* load = window.findChild<QPushButton*>("loadButton");
     const auto selectors = window.findChildren<QComboBox*>();
     auto* mode = window.findChild<QComboBox*>("mode");
     auto* firstAI = window.findChild<QComboBox*>("difficulty");
     auto* secondAI = window.findChild<QComboBox*>("opponentDifficulty");
-    CHECK(board && controller && reset && status && hint && selectors.size() == 3);
+    CHECK(board && controller && reset && status && hint && undo && redo && pause && save && load);
+    CHECK(selectors.size() == 3);
     CHECK(mode && firstAI && secondAI && mode->count() == 3);
     CHECK(firstAI->count() == 3 && secondAI->count() == 3);
     CHECK(secondAI->isHidden());
@@ -172,6 +178,10 @@ bool checkWindow() {
     firstAIMove.exec();
     QObject::disconnect(firstMoveConnection);
     CHECK(state.turn == 1 && controller->aiThinking());
+    pause->click();
+    CHECK(controller->aiPaused() && !controller->aiBusy());
+    pause->click();
+    CHECK(!controller->aiPaused());
     mode->setCurrentIndex(0);
     reset->click();
     CHECK(state.turn == 0 && !controller->aiThinking());
@@ -189,6 +199,16 @@ bool checkWindow() {
         click(*board, 1, 4);
         CHECK(state.row[1] == 1);
         CHECK(checkTileColors(*board));
+        undo->click();
+        CHECK(state.turn == 1 && state.row[1] == 0 && redo->isEnabled());
+        undo->click();
+        CHECK(state.turn == 0 && state.row[0] == 8 && !undo->isEnabled());
+        redo->click();
+        CHECK(state.turn == 1 && state.row[0] == 7);
+        redo->click();
+        CHECK(state.turn == 0 && state.row[1] == 1 && !redo->isEnabled());
+        click(*board, 6, 4);
+        CHECK(state.turn == 1 && state.row[0] == 6 && !redo->isEnabled());
         reset->click();
         CHECK(state.turn == 0 && state.row[0] == 8);
     }

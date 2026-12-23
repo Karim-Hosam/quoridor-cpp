@@ -23,6 +23,8 @@ private:
     QString levelName(Level level) const;
     void updateModeControls();
     void startGame();
+    void saveGame();
+    void loadGame();
     void refreshStatus();
     void refreshHint();
     void dismissResult();
@@ -34,6 +36,11 @@ private:
     QLabel* levelLabel;
     QLabel* opponentLevelLabel;
     QPushButton* reset;
+    QPushButton* undoButton;
+    QPushButton* redoButton;
+    QPushButton* pauseButton;
+    QPushButton* saveButton;
+    QPushButton* loadButton;
     ResultOverlay* result;
     bool resultAnnounced = false;
     QLabel* status;

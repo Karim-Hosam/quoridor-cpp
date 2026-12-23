@@ -7,6 +7,7 @@ A C++17 implementation of Quoridor with a Qt 6 desktop interface, search-based A
 | Path | Purpose |
 | --- | --- |
 | `src/core/GameState.h` | Board state, moves, and reversible move application |
+| `src/core/SaveLoad.h`, `src/core/SaveLoad.cpp` | Text save/load format and validation |
 | `src/rules/Rules.h`, `src/rules/Rules.cpp` | Move legality, pawn movement, wall placement, and shortest-path search |
 | `src/ai/AI.h`, `src/ai/Factory.cpp` | AI interfaces, search data types, and player construction |
 | `src/ai/Easy.cpp` | Random and greedy players, mobility, and position evaluation |
@@ -116,3 +117,13 @@ Each optional optimization was tested by itself against a control with all four 
 | Move ordering | 4 | 4 | 0 |
 
 These small samples are preliminary and do not establish that any optimization reduces playing strength. The final Hard implementation omits them to keep the search simple and complete.
+
+## Bonus features
+
+### Undo / redo
+
+`GameController` keeps a full move history and a redo stack. Use **Pause AI** before stepping through history, then **Undo** / **Redo** to move backward or forward one ply. Undo and redo invalidate any pending AI calculation and clear the redo stack when a new move is played. They are unavailable while an AI move is in flight.
+
+### Save / load
+
+`SaveLoad::saveGame` and `SaveLoad::loadGame` use a validated text format containing the turn, pawn positions, remaining walls, and horizontal/vertical wall anchors. Invalid files are rejected without changing the current game. **Save…** and **Load…** use file dialogs, and loading resets move history while preserving the loaded position.
