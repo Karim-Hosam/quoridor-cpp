@@ -3,16 +3,24 @@
 #include "BoardWidget.h"
 #include <QComboBox>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
 #include <QGridLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScreen>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+const QColor pawnColors[] = {QColor(0, 103, 98), QColor(171, 52, 40)};
+
 QIcon boardIcon() {
     QPixmap image(96, 96);
     image.fill(Qt::transparent);
@@ -25,11 +33,48 @@ QIcon boardIcon() {
             painter.drawRoundedRect(x, y, 42, 42, 7, 7);
     painter.setBrush(QColor(255, 185, 58));
     painter.drawRoundedRect(44, 0, 8, 96, 4, 4);
-    painter.setBrush(QColor(0, 103, 98));
+    painter.setBrush(pawnColors[0]);
     painter.drawEllipse(8, 62, 26, 26);
-    painter.setBrush(QColor(171, 52, 40));
+    painter.setBrush(pawnColors[1]);
     painter.drawEllipse(62, 8, 26, 26);
     return QIcon(image);
+}
+
+QPixmap winnerCup(int winner, qreal scale) {
+    QPixmap image(QSize(128, 80) * scale);
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor gold(255, 185, 58);
+    p.setPen(QPen(gold, 5, Qt::SolidLine, Qt::RoundCap));
+    p.drawRoundedRect(27, 14, 74, 26, 13, 13);
+    p.drawLine(64, 48, 64, 66);
+    p.setPen(Qt::NoPen);
+    p.setBrush(gold);
+    p.drawRoundedRect(50, 64, 28, 6, 3, 3);
+    p.drawRoundedRect(43, 69, 42, 6, 3, 3);
+    QPainterPath bowl;
+    bowl.moveTo(38, 7);
+    bowl.cubicTo(38, 73, 90, 73, 90, 7);
+    bowl.closeSubpath();
+    QLinearGradient metal(38, 0, 90, 0);
+    metal.setColorAt(0, gold);
+    metal.setColorAt(0.35, QColor(255, 224, 138));
+    metal.setColorAt(1, QColor(236, 151, 33));
+    p.fillPath(bowl, metal);
+    p.setBrush(QColor(255, 221, 131));
+    p.drawRoundedRect(35, 4, 58, 6, 3, 3);
+    p.setBrush(pawnColors[winner]);
+    const QRect badge(50, 15, 28, 28);
+    p.drawEllipse(badge);
+    QFont number = p.font();
+    number.setPixelSize(18);
+    number.setBold(true);
+    p.setFont(number);
+    p.setPen(Qt::white);
+    p.drawText(badge, Qt::AlignCenter, QString::number(winner + 1));
+    return image;
 }
 
 void addDivider(QVBoxLayout* layout) {
@@ -40,17 +85,135 @@ void addDivider(QVBoxLayout* layout) {
 }
 } // namespace
 
+class MainWindow::ResultOverlay final : public QWidget {
+public:
+    ResultOverlay(MainWindow* window, QWidget* parent) : QWidget(parent) {
+        setObjectName("resultOverlay");
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        auto* center = new QVBoxLayout(this);
+        card = new QFrame(this);
+        card->setObjectName("resultCard");
+        center->addWidget(card, 0, Qt::AlignCenter);
+        const int body = (std::max)(12, font().pointSize());
+        card->setStyleSheet(QStringLiteral(R"(
+            #resultCard { background: #152d3d; border: 1px solid #537181; border-radius: 20px; }
+            QLabel, QPushButton { font-size: %1pt; color: #c0d3dd; }
+            #resultTitle { font-size: %2pt; font-weight: bold; color: #fff3da; }
+            QPushButton { min-height: 42px; border-radius: 8px; border: 2px solid #567584;
+                          color: #f5f8fa; background: #152d3d; }
+            QPushButton:hover { background: #25475a; }
+            QPushButton:pressed { background: #0d1c28; }
+            #playAgain { background: #ffb93a; color: #122635; border-color: #ffb93a; font-weight: bold; }
+            #playAgain:hover { background: #ffcd70; }
+            #playAgain:pressed { background: #e8a227; }
+            QPushButton:focus, #playAgain:focus { border-color: #fff3da; }
+        )").arg(body).arg(qRound(body * 2.25)));
+        auto* stack = new QVBoxLayout(card);
+        stack->setContentsMargins(36, 28, 36, 30);
+        stack->setSpacing(8);
+        stack->addStrut(308);
+        emblem = new QLabel(card);
+        title = new QLabel(card);
+        title->setObjectName("resultTitle");
+        detail = new QLabel(card);
+        for (auto* label : {emblem, title, detail}) {
+            label->setAlignment(Qt::AlignCenter);
+            stack->addWidget(label);
+        }
+        stack->addSpacing(14);
+        replay = new QPushButton(tr("Play Again"), card);
+        replay->setObjectName("playAgain");
+        view = new QPushButton(tr("View Board"), card);
+        view->setObjectName("viewBoard");
+        stack->addWidget(replay);
+        stack->addWidget(view);
+        connect(replay, &QPushButton::clicked, window, &MainWindow::startGame);
+        connect(view, &QPushButton::clicked, window, &MainWindow::dismissResult);
+
+        auto* opacity = new QGraphicsOpacityEffect(this);
+        setGraphicsEffect(opacity);
+        fade = new QPropertyAnimation(opacity, "opacity", this);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        hide();
+    }
+
+    void present(int winner, const QString& headline, const QString& message) {
+        emblem->setPixmap(winnerCup(winner, devicePixelRatioF()));
+        title->setText(headline);
+        detail->setText(message);
+        setAccessibleName(headline);
+        replay->setAccessibleDescription(headline + " " + message);
+        show();
+        raise();
+        replay->setFocus(Qt::OtherFocusReason);
+        fade->setDuration(style()->styleHint(QStyle::SH_Widget_Animate) ? 220 : 0);
+        fade->start();
+    }
+
+    void dismiss() {
+        fade->stop();
+        hide();
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        // Follow the sidebar's actual width, independent of sibling resize order.
+        if (event->type() == QEvent::Resize)
+            layout()->setContentsMargins(0, 0, static_cast<QResizeEvent*>(event)->size().width(), 0);
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(4, 15, 25, 172));
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 7, 14, 14));
+        const QRect shadow = card->geometry().translated(0, 7);
+        for (int spread = 2; spread <= 18; spread += 2)
+            p.drawRoundedRect(shadow.adjusted(-spread, -spread, spread, spread),
+                              20 + spread, 20 + spread);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_Escape)
+            view->click();
+        else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+            (view->hasFocus() ? view : replay)->click();
+        else
+            QWidget::keyPressEvent(event);
+    }
+
+private:
+    QFrame* card;
+    QLabel* emblem;
+    QLabel* title;
+    QLabel* detail;
+    QPushButton* replay;
+    QPushButton* view;
+    QPropertyAnimation* fade;
+};
+
 MainWindow::MainWindow() : controller(new GameController(this)), dismiss(new QTimer(this)) {
     setWindowTitle(tr("Quoridor"));
     setWindowIcon(boardIcon());
     auto* content = new QWidget(this);
-    auto* layout = new QHBoxLayout(content);
+    auto* layers = new QGridLayout(content);
+    layers->setContentsMargins(0, 0, 0, 0);
+    auto* layout = new QHBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     auto* board = new BoardWidget(controller, content);
     board->setAccessibleName(tr("Game board"));
     layout->addWidget(board, 1);
-    layout->addWidget(createPanel());
+    auto* panel = createPanel();
+    layout->addWidget(panel);
+    layers->addLayout(layout, 0, 0);
+    result = new ResultOverlay(this, content);
+    panel->installEventFilter(result);
+    layers->addWidget(result, 0, 0);
     setCentralWidget(content);
     // Leave space for the window frame on small or scaled displays.
     const QSize available = screen()->availableGeometry().size() - QSize(32, 64);
@@ -151,7 +314,8 @@ QWidget* MainWindow::createPanel() {
     stack->addWidget(mode);
     stack->addWidget(levelLabel);
     stack->addWidget(difficulty);
-    auto* reset = new QPushButton(tr("&New game"), panel);
+    reset = new QPushButton(tr("&New game"), panel);
+    reset->setObjectName("newGame");
     stack->addWidget(reset);
 
     connect(mode, &QComboBox::currentIndexChanged, this, [this] {
@@ -208,13 +372,26 @@ void MainWindow::startGame() {
     controller->newGame(activeLevel);
 }
 
+void MainWindow::dismissResult() {
+    result->dismiss();
+    mode->setEnabled(true);
+    difficulty->setEnabled(mode->currentData().toBool());
+    reset->setEnabled(true);
+    reset->setFocus(Qt::OtherFocusReason);
+}
+
 void MainWindow::refreshStatus() {
     const GameState& state = controller->state();
-    names[0]->setText(activeLevel ? tr("You") : tr("Player 1"));
-    if (activeLevel) {
+    const int winner = state.winner();
+    if (activeLevel && winner < 0) {
+        // aiThinking() is false once the game ends. Remember the live assignment.
+        computerSeat = controller->aiThinking() ? state.turn : 1 - state.turn;
         const int index = difficulty->findData(static_cast<int>(*activeLevel));
-        names[1]->setText(tr("Computer (%1)").arg(difficulty->itemText(index)));
-    } else {
+        names[1 - computerSeat]->setText(tr("You"));
+        names[computerSeat]->setText(tr("Computer (%1)").arg(difficulty->itemText(index)));
+    } else if (!activeLevel) {
+        computerSeat = -1;
+        names[0]->setText(tr("Player 1"));
         names[1]->setText(tr("Player 2"));
     }
     for (int p = 0; p < 2; ++p) {
@@ -224,15 +401,36 @@ void MainWindow::refreshStatus() {
             supplies[p]->itemAt(i)->widget()->setEnabled(i < left);
     }
 
-    const int winner = state.winner();
-    if (winner >= 0 && activeLevel)
-        status->setText(winner == 0 ? tr("You win!") : tr("Computer wins!"));
-    else if (winner >= 0)
-        status->setText(tr("Player %1 wins!").arg(winner + 1));
-    else if (controller->aiThinking())
-        status->setText(tr("Computer is thinking…"));
-    else
-        status->setText(activeLevel ? tr("Your turn") : tr("Player %1 to move").arg(state.turn + 1));
+    if (winner >= 0) {
+        const bool lost = activeLevel && winner == computerSeat;
+        status->setText(activeLevel ? (lost ? tr("Computer wins!") : tr("You win!"))
+                                    : tr("Player %1 wins!").arg(winner + 1));
+        // View Board keeps the match terminal, even if changed() fires again.
+        if (!resultAnnounced) {
+            resultAnnounced = true;
+            mode->setEnabled(false);
+            difficulty->setEnabled(false);
+            reset->setEnabled(false);
+            if (activeLevel) {
+                result->present(winner, lost ? tr("Defeat!") : tr("Victory!"),
+                                lost ? tr("The computer reached its goal first.")
+                                     : tr("You defeated the computer."));
+            } else {
+                result->present(winner, tr("Player %1 Wins!").arg(winner + 1),
+                                GameState::goalRow(winner) == 0 ? tr("First to the top row")
+                                                               : tr("First to the bottom row"));
+            }
+        }
+    } else {
+        if (resultAnnounced) {
+            resultAnnounced = false;
+            dismissResult();
+        }
+        if (controller->aiThinking())
+            status->setText(tr("Computer is thinking…"));
+        else
+            status->setText(activeLevel ? tr("Your turn") : tr("Player %1 to move").arg(state.turn + 1));
+    }
     refreshHint();
 }
 

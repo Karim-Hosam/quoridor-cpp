@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -91,11 +92,17 @@ bool checkWindow() {
     window.show();
     auto* board = window.findChild<BoardWidget*>();
     auto* controller = window.findChild<GameController*>();
-    auto* reset = window.findChild<QPushButton*>();
+    auto* reset = window.findChild<QPushButton*>("newGame");
+    auto* overlay = window.findChild<QWidget*>("resultOverlay");
+    auto* card = window.findChild<QWidget*>("resultCard");
+    auto* headline = window.findChild<QLabel*>("resultTitle");
+    auto* play = window.findChild<QPushButton*>("playAgain");
+    auto* view = window.findChild<QPushButton*>("viewBoard");
     auto* status = window.findChild<QLabel*>("status");
     auto* hint = window.findChild<QLabel*>("hint");
     const auto selectors = window.findChildren<QComboBox*>();
     CHECK(board && controller && reset && status && hint && selectors.size() == 2);
+    CHECK(overlay && card && headline && play && view && overlay->isHidden());
     const GameState& state = controller->state();
     for (const QSize& size : {QSize(800, 500), QSize(1241, 741), QSize(951, 850)}) {
         window.resize(size.expandedTo(window.minimumSizeHint()));
@@ -127,19 +134,55 @@ bool checkWindow() {
     }
 
     // Move Player 2 out of the way and finish a complete local game.
-    for (int row = 7; row >= 0; --row) {
-        click(*board, row, 4);
-        if (row > 0)
-            click(*board, 0, row % 2 ? 3 : 2);
-    }
+    auto finishAsPlayerOne = [board] {
+        for (int row = 7; row >= 0; --row) {
+            click(*board, row, 4);
+            if (row > 0)
+                click(*board, 0, row % 2 ? 3 : 2);
+        }
+    };
+    finishAsPlayerOne();
     CHECK(state.winner() == 0 && status->text().contains("Player 1 wins"));
+    CHECK(overlay->isVisible() && headline->text() == "Player 1 Wins!");
+    CHECK(!reset->isEnabled() && !selectors[0]->isEnabled());
+    window.resize(800, 500);
+    QApplication::processEvents();
+    CHECK((card->geometry().center() - board->geometry().center()).manhattanLength() <= 2);
+    CHECK(overlay->size() == window.centralWidget()->size());
+    view->click();
+    CHECK(overlay->isHidden() && reset->isEnabled() && state.winner() == 0);
+    controller->changed();
+    CHECK(overlay->isHidden());
     CHECK(checkTileColors(*board));
     click(*board, 1, 3);
     CHECK(state.row[1] == 0);
-    selectors[0]->setCurrentIndex(1);
-    CHECK(selectors[1]->isEnabled() && state.winner() == 0);
+
     reset->click();
+    for (int row = 1; row <= 8; ++row) {
+        click(*board, 8, row % 2 ? 3 : 2);
+        click(*board, row, 4);
+    }
+    CHECK(state.winner() == 1 && headline->text() == "Player 2 Wins!");
+    CHECK(overlay->isVisible() && window.findChildren<QWidget*>("resultOverlay").size() == 1);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(play, &escape);
+    CHECK(overlay->isHidden() && state.winner() == 1);
+
+    // A pending computer selection must not relabel the current local match.
+    reset->click();
+    selectors[0]->setCurrentIndex(1);
+    selectors[1]->setCurrentIndex(1);
+    finishAsPlayerOne();
+    CHECK(overlay->isVisible() && headline->text() == "Player 1 Wins!");
+    int resets = 0;
+    const auto connection = QObject::connect(controller, &GameController::changed, &window,
+                                             [&resets] { ++resets; });
+    play->click();
+    QObject::disconnect(connection);
+    CHECK(resets == 1 && overlay->isHidden() && selectors[1]->isEnabled());
     CHECK(state.winner() < 0 && status->text() == "Your turn");
+    CHECK(state.turn == 0 && state.row[0] == 8 && state.row[1] == 0);
+    CHECK(state.wallsLeft[0] == 10 && state.wallsLeft[1] == 10);
     CHECK(checkTileColors(*board));
     return true;
 }
