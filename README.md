@@ -15,7 +15,14 @@ A C++17 implementation of Quoridor with a Qt 6 desktop interface, search-based A
 | `src/experiments/main.cpp` | AI match simulations and search benchmarks |
 | `tests/` | CTest targets covering game rules, AI strategies, search, and the GUI |
 
-Hard uses iterative-deepening alpha-beta, full legal move generation, principal-variation re-search, and the shared evaluation function.
+## AI levels
+
+- **Easy**: random legal move (`RandomPlayer`).
+- **Greedy** (experiment-only): pawn move minimizing shortest-path distance to the goal, with a repeat-visit tie-breaker.
+- **Medium**: fixed-depth-3 minimax using the shared evaluation function.
+- **Hard**: iterative-deepening alpha-beta, full legal move generation, principal-variation re-search, and the shared evaluation function (`Evaluator::evaluate`).
+
+Easy, Medium, and Hard are selectable in Human vs Computer mode; Greedy is kept as an extra opponent for the strength experiment.
 
 ## Requirements
 
@@ -48,7 +55,54 @@ mkdir -p results
 ./build/experiments 50 2000 2 > results/course-experiments-50games.csv
 ```
 
-This produces the 50-game matchups (including Hard vs. Random and Hard vs. Easy/Greedy), the 20-position pruning comparison, and the iterative-deepening results. Increase the final argument to `8` to use eight workers.
+This produces the 50-game matchups (including Hard vs. Easy/Random and Hard vs. Greedy), the 20-position pruning comparison, and the iterative-deepening results. Increase the final argument to `8` to use eight workers. Charts are regenerated from the CSV with `python3 results/make_charts.py` (requires matplotlib).
+
+## Experiments and strength
+
+Results are from `results/course-experiments-50games.csv`: 50 games per pairing with alternating sides, seeded 4-ply random openings, a 2000 ms move budget, and 0 illegal moves.
+
+### Win rates
+
+| Pairing | Games | First wins | Second wins | Draws | Avg turns | Illegal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Easy (Random) vs Greedy | 50 | 0 | 50 | 0 | 17.74 | 0 |
+| Easy (Random) vs Medium | 50 | 0 | 50 | 0 | 29.74 | 0 |
+| Easy (Random) vs Hard | 50 | 0 | 50 | 0 | 30.78 | 0 |
+| Greedy vs Medium | 50 | 13 | 37 | 0 | 36.36 | 0 |
+| Greedy vs Hard | 50 | 14 | 36 | 0 | 36.58 | 0 |
+| Medium vs Hard | 50 | 16 | 33 | 1 | 58.18 | 0 |
+
+Strength targets (§3.5, 50 games with alternating sides):
+
+| Target | Required | Actual | Met |
+| --- | ---: | ---: | --- |
+| Hard vs Random (Easy) | >= 90% | 50/50 (100%) | Yes |
+| Hard vs Greedy | >= 70% | 36/50 (72%) | Yes |
+
+![Win rates per pairing](results/win-rates.png)
+
+### Pruning
+
+Average nodes searched per move on 20 sampled positions at the same depth (3), comparing plain minimax with alpha-beta:
+
+| Search | Total nodes (20 positions) | Average nodes per position |
+| --- | ---: | ---: |
+| Minimax (no alpha-beta) | 20,372,666 | 1,018,633 |
+| Alpha-beta | 250,497 | 12,525 |
+
+Average node savings: **98.77%**.
+
+![Minimax vs alpha-beta nodes](results/pruning-nodes.png)
+
+### Iterative deepening
+
+With a 2000 ms move budget over the same 20 positions, Hard completed an average depth of **3.95** (range 3 to 4).
+
+![Average Hard iterative-deepening depth](results/hard-depth.png)
+
+### Discussion
+
+The 98.77% node reduction at depth 3 is much larger than the playing-strength gap: alpha-beta makes the same depth far cheaper, yet at 2000 ms Hard only reaches about depth 4 because full legal move generation yields up to 131 moves per node (including a shortest-path check for every candidate wall). Hard beats Random in every game and Greedy in 72%, just above the 70% target, while beating depth-3 Medium in 33 of 50 games (66%) with one draw and notably longer games (58.18 average turns), suggesting occasional repetition/wall shuffling. Hard's GUI budget is 1800 ms (within the 2-second limit) to leave room for Qt event handling. Improvements we would pursue next are path-aware move ordering, a transposition table, and faster wall-legality checks; the preliminary single-optimization trials below are too small and short to guide that choice.
 
 ## Search optimization experiments
 

@@ -8,6 +8,10 @@ int main() {
     const auto deadline = Clock::now() + std::chrono::seconds(1);
 
     GameState start;
+    assert(dynamic_cast<RandomPlayer*>(makePlayer(Level::Easy).get()) != nullptr);
+    assert(dynamic_cast<GreedyPlayer*>(makePlayer(Level::Greedy).get()) != nullptr);
+    assert(dynamic_cast<MinimaxPlayer*>(makePlayer(Level::Medium).get()) != nullptr);
+    assert(dynamic_cast<HardPlayer*>(makePlayer(Level::Hard).get()) != nullptr);
     assert(Evaluator::evaluate(start, 0) == -Evaluator::evaluate(start, 1));
 
     GameState won;

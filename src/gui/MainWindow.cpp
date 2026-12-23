@@ -390,10 +390,10 @@ std::array<std::optional<Level>, 2> MainWindow::selectedLevels() const {
 
 QString MainWindow::levelName(Level level) const {
     switch (level) {
-        case Level::Random: return tr("Random");
         case Level::Easy: return tr("Easy");
         case Level::Medium: return tr("Medium");
         case Level::Hard: return tr("Hard");
+        case Level::Greedy: return tr("Greedy");
     }
     return {};
 }

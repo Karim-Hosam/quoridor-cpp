@@ -14,7 +14,7 @@ struct Player {
     // history: earlier positions of this game. Return before the deadline.
     virtual Move chooseMove(GameState s, const std::vector<GameState>& history, Clock::time_point deadline) = 0;
 };
-enum class Level { Random, Easy, Medium, Hard };
+enum class Level { Easy, Medium, Hard, Greedy };
 std::unique_ptr<Player> makePlayer(Level level);
 
 namespace Evaluator {

@@ -13,7 +13,7 @@ constexpr int TURN_CAP = 200;
 constexpr int OPENING_PLIES = 4;
 constexpr int PRUNING_POSITIONS = 20;
 constexpr int PRUNING_DEPTH = 3;
-const char* NAMES[] = {"random", "easy", "medium", "hard"};
+const char* NAMES[] = {"easy", "greedy", "medium", "hard"};
 
 struct GameResult {
     int winner = -1;
