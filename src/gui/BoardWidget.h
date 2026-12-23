@@ -20,9 +20,18 @@ protected:
 private:
     bool canInteract() const;
     void refreshMoves();
+    void updateWallOwners(const GameState& state);
     void clearPreview();
 
     GameController* controller;
+    // Display metadata only. A wall already on the board at attachment has no known owner.
+    struct WallMark {
+        bool present = false;
+        int player = -1;
+    };
+    WallMark horizontal[8][8], vertical[8][8];
+    int previousTurn = -1;
+    int previousStock[2] = {};
     std::vector<Move> pawnMoves;
     std::optional<std::vector<Move>> wallMoves = std::nullopt;
     std::optional<Move> preview = std::nullopt;

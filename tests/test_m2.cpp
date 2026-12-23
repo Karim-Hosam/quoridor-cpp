@@ -86,6 +86,55 @@ void click(BoardWidget& board, double row, double col) {
     QApplication::sendEvent(&board, &release);
 }
 
+bool checkWallColors(BoardWidget& board, GameController& controller) {
+    const GameState& state = controller.state();
+    if (Rules::wallMoves(state).empty()) {
+        std::cout << "Placed-wall colors skipped: rules offer no opening walls.\n";
+        return true;
+    }
+    // Sample the center of each wall in the captured image, including display scaling.
+    auto colorAt = [](const QImage& image, int row, int col) {
+        const double pitch = (std::min)(image.width(), image.height()) / 10.0;
+        return image.pixelColor(qRound(image.width() / 2.0 + (col - 3.5) * pitch),
+                                qRound(image.height() / 2.0 + (row - 3.5) * pitch));
+    };
+    // Exclude both the dark navy channel and the neutral gold fallback.
+    auto teal = [](QColor c) { return c.green() > c.red() + 80 && c.blue() > c.red() + 80; };
+    auto red = [](QColor c) { return c.red() > c.green() + 100 && c.red() > c.blue() + 100; };
+    const QImage opening = board.grab().toImage();
+    CHECK(!opening.isNull());
+    const QColor gap = colorAt(opening, 2, 3);
+    click(board, 2.5, 3.25);  // Player 1 horizontal
+    click(board, 4.25, 5.5);  // Player 2 vertical
+    CHECK(state.hWalls[2][3] && state.vWalls[4][5]);
+    click(board, 7, 4);
+    click(board, 1, 4);
+    click(board, 6, 4);
+    click(board, 2, 4);
+    CHECK(state.row[0] == 6 && state.row[1] == 2);
+    click(board, 5.25, 2.5);  // Player 1 vertical
+    click(board, 5.5, 4.25);  // Player 2 horizontal
+    CHECK(state.vWalls[5][2] && state.hWalls[5][4]);
+    click(board, 5.5, 4.25);  // Rejected attempt to replace Player 2's wall
+    CHECK(state.turn == 0 && state.wallsLeft[0] == 8 && state.wallsLeft[1] == 8);
+    controller.changed();
+    for (const QSize& size : {QSize(800, 500), QSize(1241, 741)}) {
+        board.window()->resize(size.expandedTo(board.window()->minimumSizeHint()));
+        QApplication::processEvents();
+        const QImage image = board.grab().toImage();
+        CHECK(!image.isNull());
+        CHECK(teal(colorAt(image, 2, 3)) && teal(colorAt(image, 5, 2)));
+        CHECK(red(colorAt(image, 4, 5)) && red(colorAt(image, 5, 4)));
+    }
+    controller.newGame(std::nullopt);
+    CHECK(colorAt(board.grab().toImage(), 2, 3) == gap);
+    click(board, 7, 4);
+    click(board, 2.5, 3.25);  // Same anchor now belongs to Player 2
+    CHECK(state.hWalls[2][3] && red(colorAt(board.grab().toImage(), 2, 3)));
+    controller.newGame(std::nullopt);
+    return true;
+}
+
 bool checkWindow() {
     MainWindow window;
     window.setAttribute(Qt::WA_DontShowOnScreen);
@@ -132,6 +181,8 @@ bool checkWindow() {
         CHECK(allowed || hint->text().contains("wall"));
         reset->click();
     }
+
+    CHECK(checkWallColors(*board, *controller));
 
     // Move Player 2 out of the way and finish a complete local game.
     auto finishAsPlayerOne = [board] {

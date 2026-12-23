@@ -1,6 +1,7 @@
 // MEMBER 2
 #include "BoardWidget.h"
 #include "rules/Rules.h"
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
@@ -115,26 +116,28 @@ void drawGrid(QPainter& painter, const BoardGeometry& grid) {
     }
 }
 
-void drawWalls(QPainter& painter, const BoardGeometry& grid, const GameState& state) {
-    const QColor wallFace(255, 185, 58);
-    const QColor wallOutline(85, 50, 15);
+void drawWall(QPainter& painter, const BoardGeometry& grid, const Move& wall, int player) {
+    const QRectF bounds = grid.wall(wall.row, wall.col, wall.type);
     const qreal radius = grid.gap * 0.3;
     const qreal stroke = grid.gap * 0.14;
-    painter.setPen(QPen(wallOutline, stroke));
-    painter.setBrush(wallFace);
-    auto drawWall = [&](const QRectF& bounds) {
-        // Keep the outline inside the gap so it never covers a tile.
-        const qreal inset = stroke / 2;
-        painter.drawRoundedRect(bounds.adjusted(inset, inset, -inset, -inset), radius, radius);
-    };
-    for (int row = 0; row < boardSize - 1; ++row) {
-        for (int col = 0; col < boardSize - 1; ++col) {
-            if (state.hWalls[row][col])
-                drawWall(grid.wall(row, col, MoveType::HWall));
-            if (state.vWalls[row][col])
-                drawWall(grid.wall(row, col, MoveType::VWall));
-        }
+    if (player < 0) {
+        painter.setPen(QPen(QColor(85, 50, 15), stroke));
+        painter.setBrush(QColor(255, 185, 58));
+    } else {
+        // Light the narrow edge across the thickness of either orientation.
+        const QColor face = players[player].lighter(player == 0 ? 155 : 135);
+        QLinearGradient light(bounds.topLeft(), wall.type == MoveType::HWall
+            ? bounds.bottomLeft() : bounds.topRight());
+        light.setColorAt(0.15, face.lighter(125));
+        light.setColorAt(0.38, face);
+        light.setColorAt(0.7, face);
+        light.setColorAt(1.0, players[player]);
+        painter.setBrush(light);
+        painter.setPen(QPen(players[player].darker(145), stroke));
     }
+    // Keep the outline inside the gap so it never covers a tile.
+    const qreal inset = stroke / 2;
+    painter.drawRoundedRect(bounds.adjusted(inset, inset, -inset, -inset), radius, radius);
 }
 
 void drawDestinations(QPainter& painter, const BoardGeometry& grid,
@@ -213,12 +216,47 @@ bool BoardWidget::canInteract() const {
 }
 
 void BoardWidget::refreshMoves() {
+    updateWallOwners(controller->state());
     preview.reset();
     wallMoves.reset();
     pawnMoves.clear();
     if (canInteract())
         pawnMoves = Rules::pawnMoves(controller->state());
     update();
+}
+
+void BoardWidget::updateWallOwners(const GameState& state) {
+    // The controller notifies once after applying each accepted human or AI move.
+    // Compare successive notifications here, since paints can combine several turns.
+    WallMark* added = nullptr;
+    int additions = 0;
+    bool removed = false;
+    auto observe = [&](WallMark& mark, bool present) {
+        if (present == mark.present)
+            return;
+        mark = {present, -1};
+        if (present) {
+            added = &mark;
+            ++additions;
+        } else {
+            removed = true;
+        }
+    };
+    for (int row = 0; row < boardSize - 1; ++row) {
+        for (int col = 0; col < boardSize - 1; ++col) {
+            observe(horizontal[row][col], state.hWalls[row][col]);
+            observe(vertical[row][col], state.vWalls[row][col]);
+        }
+    }
+    // A reset clears every mark. Leave ambiguous additions in the neutral color.
+    if (additions == 1 && !removed && previousTurn >= 0 && state.turn == 1 - previousTurn &&
+        state.wallsLeft[previousTurn] == previousStock[previousTurn] - 1 &&
+        state.wallsLeft[state.turn] == previousStock[state.turn]) {
+        added->player = previousTurn;
+    }
+    previousTurn = state.turn;
+    previousStock[0] = state.wallsLeft[0];
+    previousStock[1] = state.wallsLeft[1];
 }
 
 void BoardWidget::paintEvent(QPaintEvent*) {
@@ -228,7 +266,14 @@ void BoardWidget::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), QColor(13, 28, 40));
     drawGrid(painter, grid);
-    drawWalls(painter, grid, state);
+    for (int row = 0; row < boardSize - 1; ++row) {
+        for (int col = 0; col < boardSize - 1; ++col) {
+            if (state.hWalls[row][col])
+                drawWall(painter, grid, {MoveType::HWall, row, col}, horizontal[row][col].player);
+            if (state.vWalls[row][col])
+                drawWall(painter, grid, {MoveType::VWall, row, col}, vertical[row][col].player);
+        }
+    }
     drawDestinations(painter, grid, pawnMoves, state.turn);
     if (preview) {
         const bool legal = preview->type == MoveType::Pawn ||
